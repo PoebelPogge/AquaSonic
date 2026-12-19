@@ -29,10 +29,31 @@ ECHO (5V) ──[ 10 kΩ ]──┬──> D6 / GPIO12 (~3,3 V)
 
 Die WLAN-Zugangsdaten liegen in `include/secrets.h` (wird von `.gitignore` ignoriert, damit sie nicht versehentlich im Git landet). Als Vorlage gibt es `include/secrets.h.example`.
 
-1. `include/secrets.h` öffnen und `WIFI_SSID` sowie `WIFI_PASSWORD` anpassen.
+1. `include/secrets.h.example` nach `include/secrets.h` kopieren und `WIFI_SSID` sowie `WIFI_PASSWORD` anpassen.
 2. Hinweis: Der ESP8266 unterstützt **nur 2,4-GHz-WLAN** (kein 5 GHz).
 
 Nach dem Start zeigt das Terminal die zugewiesene IP-Adresse, die Signalstärke (`RSSI`) sowie die URL für das Web-Interface an.
+
+## Home Assistant (MQTT Auto-Discovery)
+
+AquaSonic unterstützt **MQTT Auto-Discovery** und erscheint automatisch als eigenes Gerät (`AquaSonic`) unter **Einstellungen → Geräte & Dienste → MQTT** – ohne YAML in Home Assistant.
+
+1. In `include/secrets.h` die MQTT-Zugangsdaten eintragen (`MQTT_HOST`, `MQTT_PORT`, optional `MQTT_USER` / `MQTT_PASSWORD`). Bleibt `MQTT_HOST` leer oder auf `DEIN_MQTT_BROKER`, bleibt MQTT deaktiviert.
+2. Flashen – der ESP verbindet sich automatisch und legt folgende Entitäten an:
+
+| Typ | Name | Beschreibung |
+| :--- | :--- | :--- |
+| Sensor | **Füllstand** | Füllstand in `%` (`state_class: measurement`) |
+| Sensor | **Füllmenge** | Volumen in `L` (`device_class: volume_storage`, aktiv wenn Nutzvolumen > 0) |
+| Number | **Minimaldistanz (100 %)** | Setzt `min_dist_cm` direkt aus HA (gespeichert im EEPROM & synchron mit Web-UI) |
+| Number | **Maximaldistanz (0 %)** | Setzt `max_dist_cm` direkt aus HA (gespeichert im EEPROM & synchron mit Web-UI) |
+
+### Verwendete MQTT-Topics
+
+- `aquasonic/availability` – `online` / `offline` (LWT, retained)
+- `aquasonic/state` – JSON-Status alle `10 s` sowie sofort nach Konfigurationsänderungen
+- `aquasonic/number/min_dist/state` & `.../set` – Minimaldistanz (100 % voll)
+- `aquasonic/number/max_dist/state` & `.../set` – Maximaldistanz (0 % leer)
 
 ## Web-Interface & API
 
