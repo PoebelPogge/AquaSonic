@@ -40,7 +40,7 @@ jobs:
         run: |
           BUNDLE="aquasonic-${{ steps.version.outputs.tag }}"
           mkdir -p "$BUNDLE"
-          cp -r platformio.ini README.md VERSION src include "$BUNDLE/"
+          cp -r platformio.ini README.md VERSION src include lib scripts "$BUNDLE/"
           zip -r "${BUNDLE}.zip" "$BUNDLE"
 
       - name: Create GitHub Release

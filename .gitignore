@@ -5,3 +5,8 @@
 .vscode/ipch
 .DS_Store
 include/secrets.h
+coverage.html
+coverage*.css
+*.gcda
+*.gcno
+*.gcov

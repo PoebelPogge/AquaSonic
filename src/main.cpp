@@ -4,15 +4,18 @@
 #include <ESP8266WebServer.h>
 #include <ESP8266mDNS.h>
 #include <PubSubClient.h>
-#include <cmath>
-#include <cstdlib>
+#include <cstdio>
 #include <cstring>
+
+#include "aquasonic_core.h"
 
 #if !__has_include("secrets.h")
 #error "include/secrets.h fehlt! Bitte include/secrets.h.example nach include/secrets.h kopieren und Zugangsdaten eintragen."
 #endif
 #include "secrets.h"
 #include "web_ui.h"
+
+using aquasonic::Config;
 
 // NodeMCU V3 (ESP8266) <-> AJ-SR04M (Standard-Modus, R19 offen)
 // TRIG / RX -> D5 (GPIO14)
@@ -44,27 +47,11 @@ constexpr char TOPIC_MIN_DIST_SET[] = "aquasonic/number/min_dist/set";
 constexpr char TOPIC_MAX_DIST_STATE[] = "aquasonic/number/max_dist/state";
 constexpr char TOPIC_MAX_DIST_SET[] = "aquasonic/number/max_dist/set";
 
-// Rollierender Median-Filter gegen Ausreisser (Wellen, Tropfen, Kondensation)
-constexpr size_t MEDIAN_WINDOW = 5;
-constexpr uint8_t MAX_CONSECUTIVE_MISSES = 3;
-
 // Maximale Wartezeit beim initialen WLAN-Verbindungsaufbau
 constexpr unsigned long WIFI_TIMEOUT_MS = 20000;
 
-// Dauerhafte Kalibrierdaten im EEPROM
-constexpr uint32_t CONFIG_MAGIC = 0xA05A0001UL;
-constexpr float DEFAULT_MIN_DIST_CM = 30.0f;   // 100 % voll
-constexpr float DEFAULT_MAX_DIST_CM = 230.0f;  // 0 % leer
-constexpr float DEFAULT_CAPACITY_L = 0.0f;     // 0 = Literanzeige aus
-
-struct Config {
-  uint32_t magic;
-  float minDistCm;
-  float maxDistCm;
-  float capacityLiters;
-};
-
 Config config;
+aquasonic::MedianFilter distanceFilter;
 ESP8266WebServer server(80);
 WiFiClient wifiClient;
 PubSubClient mqttClient(wifiClient);
@@ -77,21 +64,13 @@ bool wifiWasConnected = false;
 unsigned long lastMeasureMs = 0;
 unsigned long lastMqttPublishMs = 0;
 unsigned long lastMqttAttemptMs = 0;
-bool lastMeasurementValid = false;
-float lastRawDistanceCm = 0.0f;
-float lastDistanceCm = 0.0f;
-
-float sampleBuf[MEDIAN_WINDOW];
-size_t sampleCount = 0;
-size_t sampleIdx = 0;
-uint8_t consecutiveMisses = 0;
 
 bool isMqttConfigured() {
   return (MQTT_HOST[0] != '\0') && (strcmp(MQTT_HOST, "DEIN_MQTT_BROKER") != 0);
 }
 
 void saveConfig() {
-  config.magic = CONFIG_MAGIC;
+  config.magic = aquasonic::CONFIG_MAGIC;
   EEPROM.put(0, config);
   EEPROM.commit();
 }
@@ -100,21 +79,8 @@ void loadConfig() {
   EEPROM.begin(sizeof(Config));
   EEPROM.get(0, config);
 
-  bool valid = (config.magic == CONFIG_MAGIC) &&
-               std::isfinite(config.minDistCm) &&
-               std::isfinite(config.maxDistCm) &&
-               std::isfinite(config.capacityLiters) &&
-               config.minDistCm >= 0.0f &&
-               config.maxDistCm <= 600.0f &&
-               config.maxDistCm > config.minDistCm + 1.0f &&
-               config.capacityLiters >= 0.0f &&
-               config.capacityLiters <= 1000000.0f;
-
-  if (!valid) {
-    config.magic = CONFIG_MAGIC;
-    config.minDistCm = DEFAULT_MIN_DIST_CM;
-    config.maxDistCm = DEFAULT_MAX_DIST_CM;
-    config.capacityLiters = DEFAULT_CAPACITY_L;
+  if (!aquasonic::isStoredConfigValid(config)) {
+    config = aquasonic::makeDefaultConfig();
     saveConfig();
     Serial.println("Kalibrierung: Standardwerte geladen (bitte im Web-Interface oder HA anpassen).");
   } else {
@@ -128,62 +94,11 @@ void loadConfig() {
   }
 }
 
-float calculateFillPercent(float distCm) {
-  float span = config.maxDistCm - config.minDistCm;
-  if (span <= 0.0f) {
-    return 0.0f;
-  }
-  float pct = ((config.maxDistCm - distCm) / span) * 100.0f;
-  if (pct < 0.0f) return 0.0f;
-  if (pct > 100.0f) return 100.0f;
-  return pct;
-}
-
-float computeMedian() {
-  float sorted[MEDIAN_WINDOW];
-  for (size_t i = 0; i < sampleCount; ++i) {
-    sorted[i] = sampleBuf[i];
-  }
-  for (size_t i = 1; i < sampleCount; ++i) {
-    float key = sorted[i];
-    size_t j = i;
-    while (j > 0 && sorted[j - 1] > key) {
-      sorted[j] = sorted[j - 1];
-      --j;
-    }
-    sorted[j] = key;
-  }
-  size_t mid = sampleCount / 2;
-  if (sampleCount % 2 == 1) {
-    return sorted[mid];
-  }
-  return (sorted[mid - 1] + sorted[mid]) / 2.0f;
-}
-
-bool parseFloatStr(const char* raw, float& out) {
-  if (!raw) {
-    return false;
-  }
-  String s(raw);
-  s.trim();
-  s.replace(',', '.');
-  if (s.length() == 0) {
-    return false;
-  }
-  char* endPtr = nullptr;
-  float val = strtof(s.c_str(), &endPtr);
-  if (endPtr == s.c_str() || *endPtr != '\0' || !std::isfinite(val)) {
-    return false;
-  }
-  out = val;
-  return true;
-}
-
 bool parseFloatArg(const char* name, float& out) {
   if (!server.hasArg(name)) {
     return false;
   }
-  return parseFloatStr(server.arg(name).c_str(), out);
+  return aquasonic::parseFloatStrict(server.arg(name).c_str(), out);
 }
 
 void publishMqttConfigState() {
@@ -202,41 +117,10 @@ void publishMqttMeasurement() {
   if (!mqttClient.connected()) {
     return;
   }
-  char distBuf[16];
-  char pctBuf[16];
-  char litersBuf[16];
-
-  if (lastMeasurementValid) {
-    float pct = calculateFillPercent(lastDistanceCm);
-    snprintf(distBuf, sizeof(distBuf), "%.1f", lastDistanceCm);
-    snprintf(pctBuf, sizeof(pctBuf), "%.1f", pct);
-    if (config.capacityLiters > 0.0f) {
-      float liters = (pct / 100.0f) * config.capacityLiters;
-      snprintf(litersBuf, sizeof(litersBuf), "%.1f", liters);
-    } else {
-      snprintf(litersBuf, sizeof(litersBuf), "null");
-    }
-  } else {
-    snprintf(distBuf, sizeof(distBuf), "null");
-    snprintf(pctBuf, sizeof(pctBuf), "null");
-    snprintf(litersBuf, sizeof(litersBuf), "null");
-  }
-
   char payload[256];
-  int n = snprintf(
-    payload,
-    sizeof(payload),
-    "{\"fill_percent\":%s,\"liters\":%s,\"distance_cm\":%s,"
-    "\"min_dist_cm\":%.1f,\"max_dist_cm\":%.1f,\"capacity_liters\":%.0f,\"valid\":%s}",
-    pctBuf,
-    litersBuf,
-    distBuf,
-    config.minDistCm,
-    config.maxDistCm,
-    config.capacityLiters,
-    lastMeasurementValid ? "true" : "false"
-  );
-  if (n > 0 && n < static_cast<int>(sizeof(payload))) {
+  if (aquasonic::formatMqttStateJson(payload, sizeof(payload), config,
+                                     distanceFilter.isValid(),
+                                     distanceFilter.value())) {
     mqttClient.publish(TOPIC_STATE, payload, false);
   }
 }
@@ -245,7 +129,6 @@ void publishHaDiscovery() {
   char payload[640];
   char topic[96];
 
-  // Device-Block wird in allen vier Discovery-Payloads wiederverwendet
   char device[160];
   snprintf(
     device,
@@ -342,7 +225,7 @@ void mqttCallback(char* topic, uint8_t* payload, unsigned int length) {
   msg[copyLen] = '\0';
 
   float val = 0.0f;
-  if (!parseFloatStr(msg, val)) {
+  if (!aquasonic::parseFloatStrict(msg, val)) {
     Serial.print("MQTT: Ungueltiger Wert empfangen auf ");
     Serial.print(topic);
     Serial.print(": ");
@@ -351,27 +234,30 @@ void mqttCallback(char* topic, uint8_t* payload, unsigned int length) {
     return;
   }
 
+  const char* errMsg = nullptr;
   if (strcmp(topic, TOPIC_MIN_DIST_SET) == 0) {
-    if (val >= 0.0f && val < config.maxDistCm - 1.0f) {
+    if (aquasonic::isValidConfigValues(val, config.maxDistCm, config.capacityLiters, &errMsg)) {
       config.minDistCm = val;
       saveConfig();
       Serial.print("MQTT: Neue Minimaldistanz (100%): ");
       Serial.print(config.minDistCm, 1);
       Serial.println(" cm");
     } else {
-      Serial.println("MQTT: Minimaldistanz abgelehnt (muss >= 0 und < max - 1 cm sein).");
+      Serial.print("MQTT: Minimaldistanz abgelehnt: ");
+      Serial.println(errMsg);
     }
     publishMqttConfigState();
     publishMqttMeasurement();
   } else if (strcmp(topic, TOPIC_MAX_DIST_SET) == 0) {
-    if (val <= 600.0f && val > config.minDistCm + 1.0f) {
+    if (aquasonic::isValidConfigValues(config.minDistCm, val, config.capacityLiters, &errMsg)) {
       config.maxDistCm = val;
       saveConfig();
       Serial.print("MQTT: Neue Maximaldistanz (0%): ");
       Serial.print(config.maxDistCm, 1);
       Serial.println(" cm");
     } else {
-      Serial.println("MQTT: Maximaldistanz abgelehnt (muss <= 600 und > min + 1 cm sein).");
+      Serial.print("MQTT: Maximaldistanz abgelehnt: ");
+      Serial.println(errMsg);
     }
     publishMqttConfigState();
     publishMqttMeasurement();
@@ -423,76 +309,21 @@ void handleMqtt() {
 
 void sendConfigJson(int statusCode, bool includeOk) {
   char buf[192];
-  if (includeOk) {
-    snprintf(
-      buf,
-      sizeof(buf),
-      "{\"ok\":true,\"min_dist_cm\":%.1f,\"max_dist_cm\":%.1f,\"capacity_liters\":%.0f}",
-      config.minDistCm,
-      config.maxDistCm,
-      config.capacityLiters
-    );
-  } else {
-    snprintf(
-      buf,
-      sizeof(buf),
-      "{\"min_dist_cm\":%.1f,\"max_dist_cm\":%.1f,\"capacity_liters\":%.0f}",
-      config.minDistCm,
-      config.maxDistCm,
-      config.capacityLiters
-    );
-  }
+  aquasonic::formatConfigJson(buf, sizeof(buf), config, includeOk);
   server.sendHeader("Cache-Control", "no-store");
   server.send(statusCode, "application/json; charset=utf-8", buf);
 }
 
 void handleApiDistance() {
-  char distBuf[16];
-  char rawBuf[16];
-  char pctBuf[16];
-  char litersBuf[16];
-
-  if (lastMeasurementValid) {
-    float pct = calculateFillPercent(lastDistanceCm);
-    snprintf(distBuf, sizeof(distBuf), "%.1f", lastDistanceCm);
-    snprintf(rawBuf, sizeof(rawBuf), "%.1f", lastRawDistanceCm);
-    snprintf(pctBuf, sizeof(pctBuf), "%.1f", pct);
-    if (config.capacityLiters > 0.0f) {
-      float liters = (pct / 100.0f) * config.capacityLiters;
-      snprintf(litersBuf, sizeof(litersBuf), "%.1f", liters);
-    } else {
-      snprintf(litersBuf, sizeof(litersBuf), "null");
-    }
-  } else {
-    snprintf(distBuf, sizeof(distBuf), "null");
-    snprintf(rawBuf, sizeof(rawBuf), "null");
-    snprintf(pctBuf, sizeof(pctBuf), "null");
-    snprintf(litersBuf, sizeof(litersBuf), "null");
-  }
-
   const char* mqttStatus = !isMqttConfigured() ? "disabled"
                            : mqttClient.connected() ? "connected"
                                                     : "disconnected";
 
   char buf[360];
-  snprintf(
-    buf,
-    sizeof(buf),
-    "{\"distance_cm\":%s,\"raw_distance_cm\":%s,\"fill_percent\":%s,\"liters\":%s,"
-    "\"valid\":%s,\"min_dist_cm\":%.1f,\"max_dist_cm\":%.1f,\"capacity_liters\":%.0f,"
-    "\"mqtt\":\"%s\",\"rssi\":%d,\"uptime_s\":%lu,\"ip\":\"%s\"}",
-    distBuf,
-    rawBuf,
-    pctBuf,
-    litersBuf,
-    lastMeasurementValid ? "true" : "false",
-    config.minDistCm,
-    config.maxDistCm,
-    config.capacityLiters,
-    mqttStatus,
-    WiFi.RSSI(),
-    millis() / 1000UL,
-    WiFi.localIP().toString().c_str()
+  aquasonic::formatApiDistanceJson(
+    buf, sizeof(buf), config,
+    distanceFilter.isValid(), distanceFilter.value(), distanceFilter.lastRaw(),
+    mqttStatus, WiFi.RSSI(), millis() / 1000UL, WiFi.localIP().toString().c_str()
   );
 
   server.sendHeader("Cache-Control", "no-store");
@@ -512,21 +343,11 @@ void handleApiConfigPost() {
     return;
   }
 
-  if (minDist < 0.0f || maxDist > 600.0f) {
-    server.send(400, "application/json; charset=utf-8",
-                "{\"ok\":false,\"error\":\"Distanzen muessen zwischen 0 und 600 cm liegen.\"}");
-    return;
-  }
-
-  if (maxDist <= minDist + 1.0f) {
-    server.send(400, "application/json; charset=utf-8",
-                "{\"ok\":false,\"error\":\"Maximaldistanz muss groesser als Minimaldistanz (+1 cm) sein.\"}");
-    return;
-  }
-
-  if (capLiters < 0.0f || capLiters > 1000000.0f) {
-    server.send(400, "application/json; charset=utf-8",
-                "{\"ok\":false,\"error\":\"Nutzvolumen muss zwischen 0 und 1000000 L liegen.\"}");
+  const char* errMsg = nullptr;
+  if (!aquasonic::isValidConfigValues(minDist, maxDist, capLiters, &errMsg)) {
+    char errBuf[160];
+    snprintf(errBuf, sizeof(errBuf), "{\"ok\":false,\"error\":\"%s\"}", errMsg);
+    server.send(400, "application/json; charset=utf-8", errBuf);
     return;
   }
 
@@ -543,7 +364,6 @@ void handleApiConfigPost() {
   Serial.print(config.capacityLiters, 0);
   Serial.println(" L");
 
-  // Home Assistant sofort synchron halten
   publishMqttConfigState();
   publishMqttMeasurement();
 
@@ -638,46 +458,30 @@ void logWifiStatusChange() {
 }
 
 void measureDistance() {
-  // Sauberen 10 us Trigger-Puls senden
   digitalWrite(TRIG_PIN, LOW);
   delayMicroseconds(2);
   digitalWrite(TRIG_PIN, HIGH);
   delayMicroseconds(10);
   digitalWrite(TRIG_PIN, LOW);
 
-  // Echo-Impulsdauer messen
   unsigned long durationUs = pulseIn(ECHO_PIN, HIGH, PULSE_TIMEOUT_US);
 
   if (durationUs == 0) {
-    if (consecutiveMisses < 255) {
-      ++consecutiveMisses;
-    }
-    if (consecutiveMisses >= MAX_CONSECUTIVE_MISSES) {
-      lastMeasurementValid = false;
-      sampleCount = 0;
-      sampleIdx = 0;
-    }
+    distanceFilter.recordMiss();
     Serial.println("Kein Echo (zu nah <20 cm, zu weit oder Verkabelung pruefen)");
     return;
   }
 
-  consecutiveMisses = 0;
-  lastRawDistanceCm = durationUs * CM_PER_US;
+  float rawCm = durationUs * CM_PER_US;
+  distanceFilter.addSample(rawCm);
 
-  sampleBuf[sampleIdx] = lastRawDistanceCm;
-  sampleIdx = (sampleIdx + 1) % MEDIAN_WINDOW;
-  if (sampleCount < MEDIAN_WINDOW) {
-    ++sampleCount;
-  }
-
-  lastDistanceCm = computeMedian();
-  lastMeasurementValid = true;
-
-  float pct = calculateFillPercent(lastDistanceCm);
+  float pct = aquasonic::calculateFillPercent(
+    distanceFilter.value(), config.minDistCm, config.maxDistCm
+  );
   Serial.print("Distanz: ");
-  Serial.print(lastDistanceCm, 1);
+  Serial.print(distanceFilter.value(), 1);
   Serial.print(" cm (roh ");
-  Serial.print(lastRawDistanceCm, 1);
+  Serial.print(distanceFilter.lastRaw(), 1);
   Serial.print(" cm) | Fuellstand: ");
   Serial.print(pct, 1);
   Serial.println(" %");
