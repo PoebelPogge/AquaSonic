@@ -29,7 +29,7 @@ ECHO (5V) ──[ 10 kΩ ]──┬──> D6 / GPIO12 (~3,3 V)
 
 Die WLAN-Zugangsdaten liegen in `include/secrets.h` (wird von `.gitignore` ignoriert, damit sie nicht versehentlich im Git landet). Als Vorlage gibt es `include/secrets.h.example`.
 
-1. `include/secrets.h` öffnen und `WIFI_SSID` sowie `WIFI_PASSWORD` anpassen.
+1. `include/secrets.h.example` nach `include/secrets.h` kopieren und `WIFI_SSID` sowie `WIFI_PASSWORD` anpassen.
 2. Hinweis: Der ESP8266 unterstützt **nur 2,4-GHz-WLAN** (kein 5 GHz).
 
 Nach dem Start zeigt das Terminal die zugewiesene IP-Adresse, die Signalstärke (`RSSI`) sowie die URL für das Web-Interface an.
