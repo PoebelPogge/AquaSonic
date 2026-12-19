@@ -3,10 +3,13 @@
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266mDNS.h>
+#include <PubSubClient.h>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 
 #if !__has_include("secrets.h")
-#error "include/secrets.h fehlt! Bitte include/secrets.h.example nach include/secrets.h kopieren und WLAN-Daten eintragen."
+#error "include/secrets.h fehlt! Bitte include/secrets.h.example nach include/secrets.h kopieren und Zugangsdaten eintragen."
 #endif
 #include "secrets.h"
 #include "web_ui.h"
@@ -26,8 +29,20 @@ constexpr unsigned long PULSE_TIMEOUT_US = 30000;
 // Schallgeschwindigkeit bei ~20 C: ca. 0,0343 cm/us (Hin- und Rueckweg -> / 2)
 constexpr float CM_PER_US = 0.0343f / 2.0f;
 
-// Messintervall in Millisekunden (nicht-blockierend, damit der Webserver fluessig bleibt)
+// Messintervall in Millisekunden (nicht-blockierend, damit Webserver & MQTT fluessig bleiben)
 constexpr unsigned long MEASURE_INTERVAL_MS = 500;
+
+// MQTT-Intervalle
+constexpr unsigned long MQTT_PUBLISH_INTERVAL_MS = 10000;
+constexpr unsigned long MQTT_RETRY_INTERVAL_MS = 10000;
+
+// MQTT-Topics
+constexpr char TOPIC_AVAILABILITY[] = "aquasonic/availability";
+constexpr char TOPIC_STATE[] = "aquasonic/state";
+constexpr char TOPIC_MIN_DIST_STATE[] = "aquasonic/number/min_dist/state";
+constexpr char TOPIC_MIN_DIST_SET[] = "aquasonic/number/min_dist/set";
+constexpr char TOPIC_MAX_DIST_STATE[] = "aquasonic/number/max_dist/state";
+constexpr char TOPIC_MAX_DIST_SET[] = "aquasonic/number/max_dist/set";
 
 // Rollierender Median-Filter gegen Ausreisser (Wellen, Tropfen, Kondensation)
 constexpr size_t MEDIAN_WINDOW = 5;
@@ -51,11 +66,17 @@ struct Config {
 
 Config config;
 ESP8266WebServer server(80);
+WiFiClient wifiClient;
+PubSubClient mqttClient(wifiClient);
+
+char chipIdHex[12];
 bool serverStarted = false;
 bool mdnsStarted = false;
 bool wifiWasConnected = false;
 
 unsigned long lastMeasureMs = 0;
+unsigned long lastMqttPublishMs = 0;
+unsigned long lastMqttAttemptMs = 0;
 bool lastMeasurementValid = false;
 float lastRawDistanceCm = 0.0f;
 float lastDistanceCm = 0.0f;
@@ -64,6 +85,10 @@ float sampleBuf[MEDIAN_WINDOW];
 size_t sampleCount = 0;
 size_t sampleIdx = 0;
 uint8_t consecutiveMisses = 0;
+
+bool isMqttConfigured() {
+  return (MQTT_HOST[0] != '\0') && (strcmp(MQTT_HOST, "DEIN_MQTT_BROKER") != 0);
+}
 
 void saveConfig() {
   config.magic = CONFIG_MAGIC;
@@ -91,7 +116,7 @@ void loadConfig() {
     config.maxDistCm = DEFAULT_MAX_DIST_CM;
     config.capacityLiters = DEFAULT_CAPACITY_L;
     saveConfig();
-    Serial.println("Kalibrierung: Standardwerte geladen (bitte im Web-Interface anpassen).");
+    Serial.println("Kalibrierung: Standardwerte geladen (bitte im Web-Interface oder HA anpassen).");
   } else {
     Serial.print("Kalibrierung geladen: 100%=");
     Serial.print(config.minDistCm, 1);
@@ -135,11 +160,11 @@ float computeMedian() {
   return (sorted[mid - 1] + sorted[mid]) / 2.0f;
 }
 
-bool parseFloatArg(const char* name, float& out) {
-  if (!server.hasArg(name)) {
+bool parseFloatStr(const char* raw, float& out) {
+  if (!raw) {
     return false;
   }
-  String s = server.arg(name);
+  String s(raw);
   s.trim();
   s.replace(',', '.');
   if (s.length() == 0) {
@@ -152,6 +177,248 @@ bool parseFloatArg(const char* name, float& out) {
   }
   out = val;
   return true;
+}
+
+bool parseFloatArg(const char* name, float& out) {
+  if (!server.hasArg(name)) {
+    return false;
+  }
+  return parseFloatStr(server.arg(name).c_str(), out);
+}
+
+void publishMqttConfigState() {
+  if (!mqttClient.connected()) {
+    return;
+  }
+  char valBuf[16];
+  snprintf(valBuf, sizeof(valBuf), "%.1f", config.minDistCm);
+  mqttClient.publish(TOPIC_MIN_DIST_STATE, valBuf, true);
+
+  snprintf(valBuf, sizeof(valBuf), "%.1f", config.maxDistCm);
+  mqttClient.publish(TOPIC_MAX_DIST_STATE, valBuf, true);
+}
+
+void publishMqttMeasurement() {
+  if (!mqttClient.connected()) {
+    return;
+  }
+  char distBuf[16];
+  char pctBuf[16];
+  char litersBuf[16];
+
+  if (lastMeasurementValid) {
+    float pct = calculateFillPercent(lastDistanceCm);
+    snprintf(distBuf, sizeof(distBuf), "%.1f", lastDistanceCm);
+    snprintf(pctBuf, sizeof(pctBuf), "%.1f", pct);
+    if (config.capacityLiters > 0.0f) {
+      float liters = (pct / 100.0f) * config.capacityLiters;
+      snprintf(litersBuf, sizeof(litersBuf), "%.1f", liters);
+    } else {
+      snprintf(litersBuf, sizeof(litersBuf), "null");
+    }
+  } else {
+    snprintf(distBuf, sizeof(distBuf), "null");
+    snprintf(pctBuf, sizeof(pctBuf), "null");
+    snprintf(litersBuf, sizeof(litersBuf), "null");
+  }
+
+  char payload[256];
+  int n = snprintf(
+    payload,
+    sizeof(payload),
+    "{\"fill_percent\":%s,\"liters\":%s,\"distance_cm\":%s,"
+    "\"min_dist_cm\":%.1f,\"max_dist_cm\":%.1f,\"capacity_liters\":%.0f,\"valid\":%s}",
+    pctBuf,
+    litersBuf,
+    distBuf,
+    config.minDistCm,
+    config.maxDistCm,
+    config.capacityLiters,
+    lastMeasurementValid ? "true" : "false"
+  );
+  if (n > 0 && n < static_cast<int>(sizeof(payload))) {
+    mqttClient.publish(TOPIC_STATE, payload, false);
+  }
+}
+
+void publishHaDiscovery() {
+  char payload[640];
+  char topic[96];
+
+  // Device-Block wird in allen vier Discovery-Payloads wiederverwendet
+  char device[160];
+  snprintf(
+    device,
+    sizeof(device),
+    "{\"identifiers\":[\"aquasonic_%s\"],\"name\":\"AquaSonic\","
+    "\"model\":\"NodeMCU V3 + AJ-SR04M\",\"manufacturer\":\"DIY\"}",
+    chipIdHex
+  );
+
+  // 1. Sensor: Fuellstand in %
+  snprintf(topic, sizeof(topic), "homeassistant/sensor/aquasonic_%s_fill_percent/config", chipIdHex);
+  int n = snprintf(
+    payload,
+    sizeof(payload),
+    "{\"name\":\"Füllstand\",\"unique_id\":\"aquasonic_%s_fill_percent\","
+    "\"state_topic\":\"%s\","
+    "\"value_template\":\"{{ value_json.fill_percent if value_json.valid else none }}\","
+    "\"unit_of_measurement\":\"%%\",\"state_class\":\"measurement\","
+    "\"icon\":\"mdi:water-percent\",\"availability_topic\":\"%s\",\"device\":%s}",
+    chipIdHex,
+    TOPIC_STATE,
+    TOPIC_AVAILABILITY,
+    device
+  );
+  if (n > 0 && n < static_cast<int>(sizeof(payload))) {
+    mqttClient.publish(topic, payload, true);
+  }
+
+  // 2. Sensor: Fuellmenge in Litern
+  snprintf(topic, sizeof(topic), "homeassistant/sensor/aquasonic_%s_liters/config", chipIdHex);
+  n = snprintf(
+    payload,
+    sizeof(payload),
+    "{\"name\":\"Füllmenge\",\"unique_id\":\"aquasonic_%s_liters\","
+    "\"state_topic\":\"%s\","
+    "\"value_template\":\"{{ value_json.liters if (value_json.valid and value_json.liters is not none) else none }}\","
+    "\"unit_of_measurement\":\"L\",\"device_class\":\"volume_storage\","
+    "\"state_class\":\"measurement\",\"icon\":\"mdi:water\","
+    "\"availability_topic\":\"%s\",\"device\":%s}",
+    chipIdHex,
+    TOPIC_STATE,
+    TOPIC_AVAILABILITY,
+    device
+  );
+  if (n > 0 && n < static_cast<int>(sizeof(payload))) {
+    mqttClient.publish(topic, payload, true);
+  }
+
+  // 3. Number: Minimaldistanz (100 % voll)
+  snprintf(topic, sizeof(topic), "homeassistant/number/aquasonic_%s_min_dist/config", chipIdHex);
+  n = snprintf(
+    payload,
+    sizeof(payload),
+    "{\"name\":\"Minimaldistanz (100%%)\",\"unique_id\":\"aquasonic_%s_min_dist_cm\","
+    "\"state_topic\":\"%s\",\"command_topic\":\"%s\","
+    "\"min\":0,\"max\":600,\"step\":0.1,\"mode\":\"box\","
+    "\"unit_of_measurement\":\"cm\",\"entity_category\":\"config\","
+    "\"icon\":\"mdi:arrow-collapse-up\",\"availability_topic\":\"%s\",\"device\":%s}",
+    chipIdHex,
+    TOPIC_MIN_DIST_STATE,
+    TOPIC_MIN_DIST_SET,
+    TOPIC_AVAILABILITY,
+    device
+  );
+  if (n > 0 && n < static_cast<int>(sizeof(payload))) {
+    mqttClient.publish(topic, payload, true);
+  }
+
+  // 4. Number: Maximaldistanz (0 % leer)
+  snprintf(topic, sizeof(topic), "homeassistant/number/aquasonic_%s_max_dist/config", chipIdHex);
+  n = snprintf(
+    payload,
+    sizeof(payload),
+    "{\"name\":\"Maximaldistanz (0%%)\",\"unique_id\":\"aquasonic_%s_max_dist_cm\","
+    "\"state_topic\":\"%s\",\"command_topic\":\"%s\","
+    "\"min\":1,\"max\":600,\"step\":0.1,\"mode\":\"box\","
+    "\"unit_of_measurement\":\"cm\",\"entity_category\":\"config\","
+    "\"icon\":\"mdi:arrow-collapse-down\",\"availability_topic\":\"%s\",\"device\":%s}",
+    chipIdHex,
+    TOPIC_MAX_DIST_STATE,
+    TOPIC_MAX_DIST_SET,
+    TOPIC_AVAILABILITY,
+    device
+  );
+  if (n > 0 && n < static_cast<int>(sizeof(payload))) {
+    mqttClient.publish(topic, payload, true);
+  }
+}
+
+void mqttCallback(char* topic, uint8_t* payload, unsigned int length) {
+  char msg[32];
+  unsigned int copyLen = (length < sizeof(msg) - 1) ? length : (sizeof(msg) - 1);
+  memcpy(msg, payload, copyLen);
+  msg[copyLen] = '\0';
+
+  float val = 0.0f;
+  if (!parseFloatStr(msg, val)) {
+    Serial.print("MQTT: Ungueltiger Wert empfangen auf ");
+    Serial.print(topic);
+    Serial.print(": ");
+    Serial.println(msg);
+    publishMqttConfigState();
+    return;
+  }
+
+  if (strcmp(topic, TOPIC_MIN_DIST_SET) == 0) {
+    if (val >= 0.0f && val < config.maxDistCm - 1.0f) {
+      config.minDistCm = val;
+      saveConfig();
+      Serial.print("MQTT: Neue Minimaldistanz (100%): ");
+      Serial.print(config.minDistCm, 1);
+      Serial.println(" cm");
+    } else {
+      Serial.println("MQTT: Minimaldistanz abgelehnt (muss >= 0 und < max - 1 cm sein).");
+    }
+    publishMqttConfigState();
+    publishMqttMeasurement();
+  } else if (strcmp(topic, TOPIC_MAX_DIST_SET) == 0) {
+    if (val <= 600.0f && val > config.minDistCm + 1.0f) {
+      config.maxDistCm = val;
+      saveConfig();
+      Serial.print("MQTT: Neue Maximaldistanz (0%): ");
+      Serial.print(config.maxDistCm, 1);
+      Serial.println(" cm");
+    } else {
+      Serial.println("MQTT: Maximaldistanz abgelehnt (muss <= 600 und > min + 1 cm sein).");
+    }
+    publishMqttConfigState();
+    publishMqttMeasurement();
+  }
+}
+
+void handleMqtt() {
+  if (!isMqttConfigured() || WiFi.status() != WL_CONNECTED) {
+    return;
+  }
+
+  if (mqttClient.connected()) {
+    mqttClient.loop();
+    return;
+  }
+
+  unsigned long now = millis();
+  if (lastMqttAttemptMs != 0 && now - lastMqttAttemptMs < MQTT_RETRY_INTERVAL_MS) {
+    return;
+  }
+  lastMqttAttemptMs = now;
+
+  char clientId[32];
+  snprintf(clientId, sizeof(clientId), "aquasonic-%s", chipIdHex);
+
+  bool ok = false;
+  if (MQTT_USER[0] != '\0') {
+    ok = mqttClient.connect(clientId, MQTT_USER, MQTT_PASSWORD,
+                            TOPIC_AVAILABILITY, 0, true, "offline");
+  } else {
+    ok = mqttClient.connect(clientId, TOPIC_AVAILABILITY, 0, true, "offline");
+  }
+
+  if (ok) {
+    Serial.println("MQTT verbunden! Sende Home Assistant Discovery...");
+    mqttClient.publish(TOPIC_AVAILABILITY, "online", true);
+    mqttClient.subscribe(TOPIC_MIN_DIST_SET);
+    mqttClient.subscribe(TOPIC_MAX_DIST_SET);
+    publishHaDiscovery();
+    publishMqttConfigState();
+    publishMqttMeasurement();
+    lastMqttPublishMs = now;
+  } else {
+    Serial.print("MQTT-Verbindung fehlgeschlagen (rc=");
+    Serial.print(mqttClient.state());
+    Serial.println("). Naechster Versuch in 10 s.");
+  }
 }
 
 void sendConfigJson(int statusCode, bool includeOk) {
@@ -203,13 +470,17 @@ void handleApiDistance() {
     snprintf(litersBuf, sizeof(litersBuf), "null");
   }
 
-  char buf[320];
+  const char* mqttStatus = !isMqttConfigured() ? "disabled"
+                           : mqttClient.connected() ? "connected"
+                                                    : "disconnected";
+
+  char buf[360];
   snprintf(
     buf,
     sizeof(buf),
     "{\"distance_cm\":%s,\"raw_distance_cm\":%s,\"fill_percent\":%s,\"liters\":%s,"
     "\"valid\":%s,\"min_dist_cm\":%.1f,\"max_dist_cm\":%.1f,\"capacity_liters\":%.0f,"
-    "\"rssi\":%d,\"uptime_s\":%lu,\"ip\":\"%s\"}",
+    "\"mqtt\":\"%s\",\"rssi\":%d,\"uptime_s\":%lu,\"ip\":\"%s\"}",
     distBuf,
     rawBuf,
     pctBuf,
@@ -218,6 +489,7 @@ void handleApiDistance() {
     config.minDistCm,
     config.maxDistCm,
     config.capacityLiters,
+    mqttStatus,
     WiFi.RSSI(),
     millis() / 1000UL,
     WiFi.localIP().toString().c_str()
@@ -270,6 +542,10 @@ void handleApiConfigPost() {
   Serial.print(" cm | Volumen=");
   Serial.print(config.capacityLiters, 0);
   Serial.println(" L");
+
+  // Home Assistant sofort synchron halten
+  publishMqttConfigState();
+  publishMqttMeasurement();
 
   sendConfigJson(200, true);
 }
@@ -411,6 +687,8 @@ void setup() {
   Serial.begin(115200);
   delay(200);
 
+  snprintf(chipIdHex, sizeof(chipIdHex), "%06x", ESP.getChipId());
+
   pinMode(TRIG_PIN, OUTPUT);
   pinMode(ECHO_PIN, INPUT);
   digitalWrite(TRIG_PIN, LOW);
@@ -419,10 +697,25 @@ void setup() {
   Serial.println("========================================");
   Serial.println("AquaSonic - Zisternen-Fuellstandsmessung");
   Serial.println("TRIG: D5 (GPIO14) | ECHO: D6 (GPIO12)");
+  Serial.print("Device-ID: aquasonic_");
+  Serial.println(chipIdHex);
   Serial.println("Hinweis: Mindestabstand ca. 20 cm");
   Serial.println("========================================");
 
   loadConfig();
+
+  if (isMqttConfigured()) {
+    mqttClient.setServer(MQTT_HOST, MQTT_PORT);
+    mqttClient.setBufferSize(1024);
+    mqttClient.setCallback(mqttCallback);
+    Serial.print("MQTT konfiguriert: ");
+    Serial.print(MQTT_HOST);
+    Serial.print(":");
+    Serial.println(MQTT_PORT);
+  } else {
+    Serial.println("MQTT: Deaktiviert (MQTT_HOST in include/secrets.h nicht gesetzt).");
+  }
+
   connectToWifi();
 }
 
@@ -436,9 +729,16 @@ void loop() {
     MDNS.update();
   }
 
+  handleMqtt();
+
   unsigned long now = millis();
   if (now - lastMeasureMs >= MEASURE_INTERVAL_MS) {
     lastMeasureMs = now;
     measureDistance();
+  }
+
+  if (mqttClient.connected() && now - lastMqttPublishMs >= MQTT_PUBLISH_INTERVAL_MS) {
+    lastMqttPublishMs = now;
+    publishMqttMeasurement();
   }
 }

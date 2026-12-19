@@ -260,7 +260,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     .msg.err { color: var(--err); }
     .grid {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(2, 1fr);
       gap: 10px;
     }
     .stat {
@@ -372,6 +372,10 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
         <div class="stat-k">IP</div>
         <div id="ipAddr" class="stat-v">--</div>
       </div>
+      <div class="stat">
+        <div class="stat-k">MQTT</div>
+        <div id="mqttState" class="stat-v">--</div>
+      </div>
     </section>
 
     <footer>
@@ -453,6 +457,8 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
         el("rssi").textContent = `${d.rssi} dBm`;
         el("uptime").textContent = formatUptime(d.uptime_s);
         el("ipAddr").textContent = d.ip || "--";
+        const mqttMap = { connected: "Verbunden", disconnected: "Getrennt", disabled: "Aus" };
+        el("mqttState").textContent = mqttMap[d.mqtt] || "--";
         el("rangeSub").textContent = `100 %: ${d.min_dist_cm.toFixed(1)} cm · 0 %: ${d.max_dist_cm.toFixed(1)} cm`;
 
         if (d.valid && typeof d.distance_cm === "number") {
