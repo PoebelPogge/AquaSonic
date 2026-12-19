@@ -107,6 +107,27 @@ screen /dev/cu.wchusbserialXXXX 115200
 ```
 *(Beenden mit `Ctrl + A`, dann `K`, dann `Y`.)*
 
+## Tests & Coverage
+
+Die reine Kernlogik (Füllstand, Liter, Median-Filter, Parsing, Validierung, JSON-Formatierung) liegt ohne Hardware-Abhängigkeiten in `lib/aquasonic_core/` und wird per **Unity** nativ auf dem Rechner getestet:
+
+```bash
+pio test -e native
+```
+
+### Coverage lokal ausgeben (`gcovr`)
+
+```bash
+brew install gcovr
+gcovr --root . --filter 'lib/aquasonic_core/src/' --object-directory .pio/build/native --txt
+```
+
+Für einen detaillierten HTML-Report:
+
+```bash
+gcovr --root . --filter 'lib/aquasonic_core/src/' --object-directory .pio/build/native --html-details coverage.html
+```
+
 ## Häufige Stolperfallen
 
 - **Kein serieller Port gefunden:** Anderes Micro-USB-Kabel testen (reines Ladekabel vs. Datenkabel) oder ggf. den CH340-Treiber installieren.
