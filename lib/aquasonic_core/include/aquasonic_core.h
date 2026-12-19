@@ -6,9 +6,9 @@
 namespace aquasonic {
 
 constexpr uint32_t CONFIG_MAGIC = 0xA05A0001UL;
-constexpr float DEFAULT_MIN_DIST_CM = 30.0f;   // 100 % voll
-constexpr float DEFAULT_MAX_DIST_CM = 230.0f;  // 0 % leer
-constexpr float DEFAULT_CAPACITY_L = 0.0f;     // 0 = Literanzeige aus
+constexpr float DEFAULT_MIN_DIST_CM = 30.0f;   // 100% full
+constexpr float DEFAULT_MAX_DIST_CM = 230.0f;  // 0% empty
+constexpr float DEFAULT_CAPACITY_L = 0.0f;     // 0 = volume display disabled
 
 constexpr float MIN_DIST_CM_LIMIT = 0.0f;
 constexpr float MAX_DIST_CM_LIMIT = 600.0f;

@@ -21,27 +21,27 @@ bool isValidConfigValues(float minDistCm, float maxDistCm, float capacityLiters,
                          const char** errorMsg) {
   if (!std::isfinite(minDistCm) || !std::isfinite(maxDistCm) ||
       !std::isfinite(capacityLiters)) {
-    if (errorMsg) *errorMsg = "Ungueltige Zahlenwerte.";
+    if (errorMsg) *errorMsg = "Invalid numeric values.";
     return false;
   }
 
   if (minDistCm < MIN_DIST_CM_LIMIT || maxDistCm > MAX_DIST_CM_LIMIT) {
     if (errorMsg) {
-      *errorMsg = "Distanzen muessen zwischen 0 und 600 cm liegen.";
+      *errorMsg = "Distances must be between 0 and 600 cm.";
     }
     return false;
   }
 
   if (maxDistCm <= minDistCm + MIN_SPAN_CM) {
     if (errorMsg) {
-      *errorMsg = "Maximaldistanz muss groesser als Minimaldistanz (+1 cm) sein.";
+      *errorMsg = "Maximum distance must be greater than minimum distance (+1 cm).";
     }
     return false;
   }
 
   if (capacityLiters < 0.0f || capacityLiters > MAX_CAPACITY_L) {
     if (errorMsg) {
-      *errorMsg = "Nutzvolumen muss zwischen 0 und 1000000 L liegen.";
+      *errorMsg = "Capacity must be between 0 and 1000000 L.";
     }
     return false;
   }
@@ -84,13 +84,13 @@ bool parseFloatStrict(const char* raw, float& out) {
     return false;
   }
 
-  // Fuehrende Leerzeichen ueberspringen
+  // Skip leading whitespace
   while (*raw != '\0' && std::isspace(static_cast<unsigned char>(*raw))) {
     ++raw;
   }
 
   size_t len = std::strlen(raw);
-  // Abschliessende Leerzeichen abschneiden
+  // Trim trailing whitespace
   while (len > 0 && std::isspace(static_cast<unsigned char>(raw[len - 1]))) {
     --len;
   }

@@ -10,36 +10,36 @@
 #include "aquasonic_core.h"
 
 #if !__has_include("secrets.h")
-#error "include/secrets.h fehlt! Bitte include/secrets.h.example nach include/secrets.h kopieren und Zugangsdaten eintragen."
+#error "include/secrets.h is missing! Copy include/secrets.h.example to include/secrets.h and fill in your credentials."
 #endif
 #include "secrets.h"
 #include "web_ui.h"
 
 using aquasonic::Config;
 
-// NodeMCU V3 (ESP8266) <-> AJ-SR04M (Standard-Modus, R19 offen)
+// NodeMCU V3 (ESP8266) <-> AJ-SR04M (default trigger/echo mode, R19 open)
 // TRIG / RX -> D5 (GPIO14)
-// ECHO / TX -> D6 (GPIO12)  -- bei 5V (VU) nur ueber Spannungsteiler 10k / 20k!
+// ECHO / TX -> D6 (GPIO12)  -- use a 10k / 20k voltage divider when powered from 5V (VU)!
 constexpr uint8_t TRIG_PIN = D5;
 constexpr uint8_t ECHO_PIN = D6;
 
-// Hostname (erreichbar unter http://aquasonic.local)
+// Hostname (reachable at http://aquasonic.local)
 constexpr char HOSTNAME[] = "aquasonic";
 
-// Timeout fuer pulseIn in Mikrosekunden (~30 ms entspricht ca. 5 m Reichweite)
+// pulseIn timeout in microseconds (~30 ms corresponds to ~5 m max range)
 constexpr unsigned long PULSE_TIMEOUT_US = 30000;
 
-// Schallgeschwindigkeit bei ~20 C: ca. 0,0343 cm/us (Hin- und Rueckweg -> / 2)
+// Speed of sound at ~20 C: approx. 0.0343 cm/us (round trip -> / 2)
 constexpr float CM_PER_US = 0.0343f / 2.0f;
 
-// Messintervall in Millisekunden (nicht-blockierend, damit Webserver & MQTT fluessig bleiben)
+// Measurement interval in milliseconds (non-blocking to keep web server and MQTT responsive)
 constexpr unsigned long MEASURE_INTERVAL_MS = 500;
 
-// MQTT-Intervalle
+// MQTT intervals
 constexpr unsigned long MQTT_PUBLISH_INTERVAL_MS = 10000;
 constexpr unsigned long MQTT_RETRY_INTERVAL_MS = 10000;
 
-// MQTT-Topics
+// MQTT topics
 constexpr char TOPIC_AVAILABILITY[] = "aquasonic/availability";
 constexpr char TOPIC_STATE[] = "aquasonic/state";
 constexpr char TOPIC_MIN_DIST_STATE[] = "aquasonic/number/min_dist/state";
@@ -47,7 +47,7 @@ constexpr char TOPIC_MIN_DIST_SET[] = "aquasonic/number/min_dist/set";
 constexpr char TOPIC_MAX_DIST_STATE[] = "aquasonic/number/max_dist/state";
 constexpr char TOPIC_MAX_DIST_SET[] = "aquasonic/number/max_dist/set";
 
-// Maximale Wartezeit beim initialen WLAN-Verbindungsaufbau
+// Maximum wait time for the initial Wi-Fi connection attempt
 constexpr unsigned long WIFI_TIMEOUT_MS = 20000;
 
 Config config;
@@ -66,7 +66,7 @@ unsigned long lastMqttPublishMs = 0;
 unsigned long lastMqttAttemptMs = 0;
 
 bool isMqttConfigured() {
-  return (MQTT_HOST[0] != '\0') && (strcmp(MQTT_HOST, "DEIN_MQTT_BROKER") != 0);
+  return (MQTT_HOST[0] != '\0') && (strcmp(MQTT_HOST, "YOUR_MQTT_BROKER") != 0);
 }
 
 void saveConfig() {
@@ -82,13 +82,13 @@ void loadConfig() {
   if (!aquasonic::isStoredConfigValid(config)) {
     config = aquasonic::makeDefaultConfig();
     saveConfig();
-    Serial.println("Kalibrierung: Standardwerte geladen (bitte im Web-Interface oder HA anpassen).");
+    Serial.println("Calibration: loaded defaults (adjust via Web UI or Home Assistant).");
   } else {
-    Serial.print("Kalibrierung geladen: 100%=");
+    Serial.print("Calibration loaded: 100%=");
     Serial.print(config.minDistCm, 1);
     Serial.print(" cm | 0%=");
     Serial.print(config.maxDistCm, 1);
-    Serial.print(" cm | Volumen=");
+    Serial.print(" cm | capacity=");
     Serial.print(config.capacityLiters, 0);
     Serial.println(" L");
   }
@@ -138,12 +138,12 @@ void publishHaDiscovery() {
     chipIdHex
   );
 
-  // 1. Sensor: Fuellstand in %
+  // 1. Sensor: Fill level (%)
   snprintf(topic, sizeof(topic), "homeassistant/sensor/aquasonic_%s_fill_percent/config", chipIdHex);
   int n = snprintf(
     payload,
     sizeof(payload),
-    "{\"name\":\"Füllstand\",\"unique_id\":\"aquasonic_%s_fill_percent\","
+    "{\"name\":\"Fill Level\",\"unique_id\":\"aquasonic_%s_fill_percent\","
     "\"state_topic\":\"%s\","
     "\"value_template\":\"{{ value_json.fill_percent if value_json.valid else none }}\","
     "\"unit_of_measurement\":\"%%\",\"state_class\":\"measurement\","
@@ -157,12 +157,12 @@ void publishHaDiscovery() {
     mqttClient.publish(topic, payload, true);
   }
 
-  // 2. Sensor: Fuellmenge in Litern
+  // 2. Sensor: Volume (L)
   snprintf(topic, sizeof(topic), "homeassistant/sensor/aquasonic_%s_liters/config", chipIdHex);
   n = snprintf(
     payload,
     sizeof(payload),
-    "{\"name\":\"Füllmenge\",\"unique_id\":\"aquasonic_%s_liters\","
+    "{\"name\":\"Volume\",\"unique_id\":\"aquasonic_%s_liters\","
     "\"state_topic\":\"%s\","
     "\"value_template\":\"{{ value_json.liters if (value_json.valid and value_json.liters is not none) else none }}\","
     "\"unit_of_measurement\":\"L\",\"device_class\":\"volume_storage\","
@@ -177,12 +177,12 @@ void publishHaDiscovery() {
     mqttClient.publish(topic, payload, true);
   }
 
-  // 3. Number: Minimaldistanz (100 % voll)
+  // 3. Number: Minimum distance (100% full)
   snprintf(topic, sizeof(topic), "homeassistant/number/aquasonic_%s_min_dist/config", chipIdHex);
   n = snprintf(
     payload,
     sizeof(payload),
-    "{\"name\":\"Minimaldistanz (100%%)\",\"unique_id\":\"aquasonic_%s_min_dist_cm\","
+    "{\"name\":\"Min Distance (100%%)\",\"unique_id\":\"aquasonic_%s_min_dist_cm\","
     "\"state_topic\":\"%s\",\"command_topic\":\"%s\","
     "\"min\":0,\"max\":600,\"step\":0.1,\"mode\":\"box\","
     "\"unit_of_measurement\":\"cm\",\"entity_category\":\"config\","
@@ -197,12 +197,12 @@ void publishHaDiscovery() {
     mqttClient.publish(topic, payload, true);
   }
 
-  // 4. Number: Maximaldistanz (0 % leer)
+  // 4. Number: Maximum distance (0% empty)
   snprintf(topic, sizeof(topic), "homeassistant/number/aquasonic_%s_max_dist/config", chipIdHex);
   n = snprintf(
     payload,
     sizeof(payload),
-    "{\"name\":\"Maximaldistanz (0%%)\",\"unique_id\":\"aquasonic_%s_max_dist_cm\","
+    "{\"name\":\"Max Distance (0%%)\",\"unique_id\":\"aquasonic_%s_max_dist_cm\","
     "\"state_topic\":\"%s\",\"command_topic\":\"%s\","
     "\"min\":1,\"max\":600,\"step\":0.1,\"mode\":\"box\","
     "\"unit_of_measurement\":\"cm\",\"entity_category\":\"config\","
@@ -226,7 +226,7 @@ void mqttCallback(char* topic, uint8_t* payload, unsigned int length) {
 
   float val = 0.0f;
   if (!aquasonic::parseFloatStrict(msg, val)) {
-    Serial.print("MQTT: Ungueltiger Wert empfangen auf ");
+    Serial.print("MQTT: invalid value received on ");
     Serial.print(topic);
     Serial.print(": ");
     Serial.println(msg);
@@ -239,11 +239,11 @@ void mqttCallback(char* topic, uint8_t* payload, unsigned int length) {
     if (aquasonic::isValidConfigValues(val, config.maxDistCm, config.capacityLiters, &errMsg)) {
       config.minDistCm = val;
       saveConfig();
-      Serial.print("MQTT: Neue Minimaldistanz (100%): ");
+      Serial.print("MQTT: updated min distance (100%): ");
       Serial.print(config.minDistCm, 1);
       Serial.println(" cm");
     } else {
-      Serial.print("MQTT: Minimaldistanz abgelehnt: ");
+      Serial.print("MQTT: min distance rejected: ");
       Serial.println(errMsg);
     }
     publishMqttConfigState();
@@ -252,11 +252,11 @@ void mqttCallback(char* topic, uint8_t* payload, unsigned int length) {
     if (aquasonic::isValidConfigValues(config.minDistCm, val, config.capacityLiters, &errMsg)) {
       config.maxDistCm = val;
       saveConfig();
-      Serial.print("MQTT: Neue Maximaldistanz (0%): ");
+      Serial.print("MQTT: updated max distance (0%): ");
       Serial.print(config.maxDistCm, 1);
       Serial.println(" cm");
     } else {
-      Serial.print("MQTT: Maximaldistanz abgelehnt: ");
+      Serial.print("MQTT: max distance rejected: ");
       Serial.println(errMsg);
     }
     publishMqttConfigState();
@@ -292,7 +292,7 @@ void handleMqtt() {
   }
 
   if (ok) {
-    Serial.println("MQTT verbunden! Sende Home Assistant Discovery...");
+    Serial.println("MQTT connected! Publishing Home Assistant discovery...");
     mqttClient.publish(TOPIC_AVAILABILITY, "online", true);
     mqttClient.subscribe(TOPIC_MIN_DIST_SET);
     mqttClient.subscribe(TOPIC_MAX_DIST_SET);
@@ -301,9 +301,9 @@ void handleMqtt() {
     publishMqttMeasurement();
     lastMqttPublishMs = now;
   } else {
-    Serial.print("MQTT-Verbindung fehlgeschlagen (rc=");
+    Serial.print("MQTT connection failed (rc=");
     Serial.print(mqttClient.state());
-    Serial.println("). Naechster Versuch in 10 s.");
+    Serial.println("). Retrying in 10 s.");
   }
 }
 
@@ -339,7 +339,7 @@ void handleApiConfigPost() {
       !parseFloatArg("max_dist_cm", maxDist) ||
       !parseFloatArg("capacity_liters", capLiters)) {
     server.send(400, "application/json; charset=utf-8",
-                "{\"ok\":false,\"error\":\"Ungueltige Zahlenwerte.\"}");
+                "{\"ok\":false,\"error\":\"Invalid numeric values.\"}");
     return;
   }
 
@@ -356,11 +356,11 @@ void handleApiConfigPost() {
   config.capacityLiters = capLiters;
   saveConfig();
 
-  Serial.print("Neue Kalibrierung gespeichert: 100%=");
+  Serial.print("New calibration saved: 100%=");
   Serial.print(config.minDistCm, 1);
   Serial.print(" cm | 0%=");
   Serial.print(config.maxDistCm, 1);
-  Serial.print(" cm | Volumen=");
+  Serial.print(" cm | capacity=");
   Serial.print(config.capacityLiters, 0);
   Serial.println(" L");
 
@@ -381,30 +381,30 @@ void startNetworkServices() {
     });
     server.on("/api/config", HTTP_POST, handleApiConfigPost);
     server.onNotFound([]() {
-      server.send(404, "text/plain; charset=utf-8", "Nicht gefunden");
+      server.send(404, "text/plain; charset=utf-8", "Not found");
     });
 
     server.begin();
     serverStarted = true;
-    Serial.println("Webserver gestartet auf Port 80");
+    Serial.println("Web server started on port 80");
   }
 
   mdnsStarted = MDNS.begin(HOSTNAME);
   if (mdnsStarted) {
     MDNS.addService("http", "tcp", 80);
-    Serial.print("Web-Interface: http://");
+    Serial.print("Web UI: http://");
     Serial.print(HOSTNAME);
-    Serial.print(".local  oder  http://");
+    Serial.print(".local  or  http://");
     Serial.println(WiFi.localIP());
   } else {
-    Serial.print("Web-Interface: http://");
+    Serial.print("Web UI: http://");
     Serial.println(WiFi.localIP());
   }
 }
 
 void connectToWifi() {
-  if (strcmp(WIFI_SSID, "DEIN_WLAN_NAME") == 0) {
-    Serial.println("WLAN: Bitte zuerst deine Zugangsdaten in include/secrets.h eintragen!");
+  if (strcmp(WIFI_SSID, "YOUR_WIFI_SSID") == 0) {
+    Serial.println("Wi-Fi: please configure your credentials in include/secrets.h first.");
     return;
   }
 
@@ -413,7 +413,7 @@ void connectToWifi() {
   WiFi.setAutoReconnect(true);
   WiFi.hostname(HOSTNAME);
 
-  Serial.print("WLAN: Verbinde mit ");
+  Serial.print("Wi-Fi: connecting to ");
   Serial.print(WIFI_SSID);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 
@@ -426,7 +426,7 @@ void connectToWifi() {
 
   if (WiFi.status() == WL_CONNECTED) {
     wifiWasConnected = true;
-    Serial.print("WLAN verbunden! IP: ");
+    Serial.print("Wi-Fi connected! IP: ");
     Serial.print(WiFi.localIP());
     Serial.print(" | RSSI: ");
     Serial.print(WiFi.RSSI());
@@ -434,7 +434,7 @@ void connectToWifi() {
     startNetworkServices();
   } else {
     wifiWasConnected = false;
-    Serial.println("WLAN: Keine Verbindung (Timeout). Messung laeuft lokal weiter.");
+    Serial.println("Wi-Fi: connection timed out. Continuing local measurements.");
   }
 }
 
@@ -446,14 +446,14 @@ void logWifiStatusChange() {
 
   wifiWasConnected = isConnected;
   if (isConnected) {
-    Serial.print("WLAN wieder verbunden! IP: ");
+    Serial.print("Wi-Fi reconnected! IP: ");
     Serial.print(WiFi.localIP());
     Serial.print(" | RSSI: ");
     Serial.print(WiFi.RSSI());
     Serial.println(" dBm");
     startNetworkServices();
   } else {
-    Serial.println("WLAN-Verbindung verloren. Versuche automatisch neu zu verbinden...");
+    Serial.println("Wi-Fi connection lost. Reconnecting automatically...");
   }
 }
 
@@ -468,7 +468,7 @@ void measureDistance() {
 
   if (durationUs == 0) {
     distanceFilter.recordMiss();
-    Serial.println("Kein Echo (zu nah <20 cm, zu weit oder Verkabelung pruefen)");
+    Serial.println("No echo (too close <20 cm, out of range, or check wiring)");
     return;
   }
 
@@ -478,11 +478,11 @@ void measureDistance() {
   float pct = aquasonic::calculateFillPercent(
     distanceFilter.value(), config.minDistCm, config.maxDistCm
   );
-  Serial.print("Distanz: ");
+  Serial.print("Distance: ");
   Serial.print(distanceFilter.value(), 1);
-  Serial.print(" cm (roh ");
+  Serial.print(" cm (raw ");
   Serial.print(distanceFilter.lastRaw(), 1);
-  Serial.print(" cm) | Fuellstand: ");
+  Serial.print(" cm) | Fill level: ");
   Serial.print(pct, 1);
   Serial.println(" %");
 }
@@ -499,11 +499,11 @@ void setup() {
 
   Serial.println();
   Serial.println("========================================");
-  Serial.println("AquaSonic - Zisternen-Fuellstandsmessung");
+  Serial.println("AquaSonic - Cistern Level Monitor");
   Serial.println("TRIG: D5 (GPIO14) | ECHO: D6 (GPIO12)");
-  Serial.print("Device-ID: aquasonic_");
+  Serial.print("Device ID: aquasonic_");
   Serial.println(chipIdHex);
-  Serial.println("Hinweis: Mindestabstand ca. 20 cm");
+  Serial.println("Note: minimum reliable distance is ~20 cm");
   Serial.println("========================================");
 
   loadConfig();
@@ -512,12 +512,12 @@ void setup() {
     mqttClient.setServer(MQTT_HOST, MQTT_PORT);
     mqttClient.setBufferSize(1024);
     mqttClient.setCallback(mqttCallback);
-    Serial.print("MQTT konfiguriert: ");
+    Serial.print("MQTT configured: ");
     Serial.print(MQTT_HOST);
     Serial.print(":");
     Serial.println(MQTT_PORT);
   } else {
-    Serial.println("MQTT: Deaktiviert (MQTT_HOST in include/secrets.h nicht gesetzt).");
+    Serial.println("MQTT: disabled (MQTT_HOST not set in include/secrets.h).");
   }
 
   connectToWifi();

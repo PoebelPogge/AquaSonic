@@ -3,11 +3,11 @@
 #include <Arduino.h>
 
 const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AquaSonic – Zisterne</title>
+  <title>AquaSonic – Cistern</title>
   <style>
     :root {
       --bg: #0b1220;
@@ -298,27 +298,27 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <body>
   <main class="wrap">
     <header>
-      <div class="brand">AquaSonic<span>Zisterne</span></div>
-      <div id="statusBadge" class="badge"><span class="dot"></span><span id="statusText">Verbinde…</span></div>
+      <div class="brand">AquaSonic<span>Cistern</span></div>
+      <div id="statusBadge" class="badge"><span class="dot"></span><span id="statusText">Connecting…</span></div>
     </header>
 
     <section class="card hero">
-      <div class="tank" aria-label="Füllstandsanzeige">
+      <div class="tank" aria-label="Fill level gauge">
         <div id="tankWater" class="tank-water"></div>
         <div class="tank-marks"><span></span><span></span><span></span><span></span><span></span></div>
       </div>
       <div class="hero-info">
-        <div class="label">Füllstand</div>
+        <div class="label">Fill Level</div>
         <div class="value"><span id="fillPct">--</span><span class="unit">%</span></div>
         <div id="litersLine" class="liters" style="display:none;"></div>
-        <div id="distSub" class="sub">Warte auf Messwert…</div>
-        <div id="rangeSub" class="sub" style="margin-top:4px;">Bereich: --</div>
+        <div id="distSub" class="sub">Waiting for reading…</div>
+        <div id="rangeSub" class="sub" style="margin-top:4px;">Range: --</div>
       </div>
     </section>
 
     <section class="card">
       <div class="section-head">
-        <span>Verlauf Füllstand</span>
+        <span>Fill Level History</span>
         <span id="chartRange" class="meta">—</span>
       </div>
       <svg id="chart" viewBox="0 0 360 110" preserveAspectRatio="none">
@@ -329,43 +329,43 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 
     <section class="card">
       <div class="section-head">
-        <span>Kalibrierung</span>
-        <span class="meta">gespeichert im Flash</span>
+        <span>Calibration</span>
+        <span class="meta">stored in flash</span>
       </div>
       <form id="cfgForm" class="form-grid">
         <div class="field">
-          <label for="minDist">Minimaldistanz – 100 % voll (cm)</label>
+          <label for="minDist">Minimum distance – 100% full (cm)</label>
           <div class="input-row">
             <input id="minDist" type="number" step="0.1" min="0" max="600" required>
-            <button type="button" id="useCurMin" title="Aktuelle Distanz übernehmen">Aktuell</button>
+            <button type="button" id="useCurMin" title="Use current distance">Current</button>
           </div>
         </div>
         <div class="field">
-          <label for="maxDist">Maximaldistanz – 0 % leer (cm)</label>
+          <label for="maxDist">Maximum distance – 0% empty (cm)</label>
           <div class="input-row">
             <input id="maxDist" type="number" step="0.1" min="1" max="600" required>
-            <button type="button" id="useCurMax" title="Aktuelle Distanz übernehmen">Aktuell</button>
+            <button type="button" id="useCurMax" title="Use current distance">Current</button>
           </div>
         </div>
         <div class="field">
-          <label for="capLiters">Nutzvolumen in Litern (optional, 0 = aus)</label>
+          <label for="capLiters">Capacity in liters (optional, 0 = off)</label>
           <div class="input-row">
             <input id="capLiters" type="number" step="1" min="0" max="1000000" required>
           </div>
         </div>
-        <p class="hint">Tipp: Der AJ-SR04M misst erst ab ca. 20–25 cm zuverlässig. Bei 100 % voll sollte noch genug Abstand zum Wasser bleiben.</p>
-        <button type="submit" class="primary">Speichern</button>
+        <p class="hint">Tip: The AJ-SR04M has a blind zone of roughly 20–25 cm. Keep enough clearance above the water at 100% full.</p>
+        <button type="submit" class="primary">Save</button>
         <div id="cfgMsg" class="msg"></div>
       </form>
     </section>
 
     <section class="grid">
       <div class="stat">
-        <div class="stat-k">WLAN</div>
+        <div class="stat-k">Wi-Fi</div>
         <div id="rssi" class="stat-v">-- dBm</div>
       </div>
       <div class="stat">
-        <div class="stat-k">Laufzeit</div>
+        <div class="stat-k">Uptime</div>
         <div id="uptime" class="stat-v">--</div>
       </div>
       <div class="stat">
@@ -395,9 +395,9 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     }
 
     function setCfgMsg(kind, text) {
-      const m = el("cfgMsg");
-      m.className = "msg " + kind;
-      m.textContent = text;
+      const msgEl = el("cfgMsg");
+      msgEl.className = "msg " + kind;
+      msgEl.textContent = text;
     }
 
     function formatUptime(sec) {
@@ -426,25 +426,25 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
         min = Math.max(0, min - 2);
         max = Math.min(100, max + 2);
       }
-      const W = 360, H = 100, PAD = 5;
+      const width = 360, height = 100, pad = 5;
       const pts = history.map((v, i) => {
-        const x = (i / (MAX_POINTS - 1)) * W;
-        const y = PAD + (1 - (v - min) / (max - min)) * (H - PAD * 2);
+        const x = (i / (MAX_POINTS - 1)) * width;
+        const y = pad + (1 - (v - min) / (max - min)) * (height - pad * 2);
         return `${x.toFixed(1)},${y.toFixed(1)}`;
       });
-      const lastX = ((history.length - 1) / (MAX_POINTS - 1)) * W;
+      const lastX = ((history.length - 1) / (MAX_POINTS - 1)) * width;
       line.setAttribute("points", pts.join(" "));
-      area.setAttribute("points", `0,${H} ${pts.join(" ")} ${lastX.toFixed(1)},${H}`);
+      area.setAttribute("points", `0,${height} ${pts.join(" ")} ${lastX.toFixed(1)},${height}`);
     }
 
     async function loadConfig() {
       try {
         const res = await fetch("/api/config", { cache: "no-store" });
         if (!res.ok) return;
-        const c = await res.json();
-        el("minDist").value = Number(c.min_dist_cm).toFixed(1);
-        el("maxDist").value = Number(c.max_dist_cm).toFixed(1);
-        el("capLiters").value = Math.round(Number(c.capacity_liters));
+        const cfg = await res.json();
+        el("minDist").value = Number(cfg.min_dist_cm).toFixed(1);
+        el("maxDist").value = Number(cfg.max_dist_cm).toFixed(1);
+        el("capLiters").value = Math.round(Number(cfg.capacity_liters));
       } catch (_) {}
     }
 
@@ -452,32 +452,32 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
       try {
         const res = await fetch("/api/distance", { cache: "no-store" });
         if (!res.ok) throw new Error("HTTP " + res.status);
-        const d = await res.json();
+        const data = await res.json();
 
-        el("rssi").textContent = `${d.rssi} dBm`;
-        el("uptime").textContent = formatUptime(d.uptime_s);
-        el("ipAddr").textContent = d.ip || "--";
-        const mqttMap = { connected: "Verbunden", disconnected: "Getrennt", disabled: "Aus" };
-        el("mqttState").textContent = mqttMap[d.mqtt] || "--";
-        el("rangeSub").textContent = `100 %: ${d.min_dist_cm.toFixed(1)} cm · 0 %: ${d.max_dist_cm.toFixed(1)} cm`;
+        el("rssi").textContent = `${data.rssi} dBm`;
+        el("uptime").textContent = formatUptime(data.uptime_s);
+        el("ipAddr").textContent = data.ip || "--";
+        const mqttMap = { connected: "Connected", disconnected: "Disconnected", disabled: "Disabled" };
+        el("mqttState").textContent = mqttMap[data.mqtt] || "--";
+        el("rangeSub").textContent = `100%: ${data.min_dist_cm.toFixed(1)} cm · 0%: ${data.max_dist_cm.toFixed(1)} cm`;
 
-        if (d.valid && typeof d.distance_cm === "number") {
-          currentDist = d.distance_cm;
-          const pct = Math.max(0, Math.min(100, d.fill_percent));
+        if (data.valid && typeof data.distance_cm === "number") {
+          currentDist = data.distance_cm;
+          const pct = Math.max(0, Math.min(100, data.fill_percent));
           el("fillPct").textContent = pct.toFixed(pct >= 99.95 || pct <= 0.05 ? 0 : 1);
           el("tankWater").style.height = `${pct.toFixed(1)}%`;
 
-          if (d.capacity_liters > 0 && typeof d.liters === "number") {
+          if (data.capacity_liters > 0 && typeof data.liters === "number") {
             el("litersLine").style.display = "block";
-            el("litersLine").textContent = `${Math.round(d.liters).toLocaleString("de-DE")} L / ${Math.round(d.capacity_liters).toLocaleString("de-DE")} L`;
+            el("litersLine").textContent = `${Math.round(data.liters).toLocaleString("en-US")} L / ${Math.round(data.capacity_liters).toLocaleString("en-US")} L`;
           } else {
             el("litersLine").style.display = "none";
           }
 
-          el("distSub").textContent = `Distanz: ${d.distance_cm.toFixed(1)} cm (${(d.distance_cm / 100).toFixed(2)} m) · ${new Date().toLocaleTimeString("de-DE")}`;
+          el("distSub").textContent = `Distance: ${data.distance_cm.toFixed(1)} cm (${(data.distance_cm / 100).toFixed(2)} m) · ${new Date().toLocaleTimeString()}`;
 
-          if (d.distance_cm < d.min_dist_cm) {
-            setBadge("warn", "Voll / Überlauf");
+          if (data.distance_cm < data.min_dist_cm) {
+            setBadge("warn", "Full / Overflow");
           } else {
             setBadge("ok", "Live");
           }
@@ -490,36 +490,36 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
           el("fillPct").textContent = "--";
           el("tankWater").style.height = "0%";
           el("litersLine").style.display = "none";
-          el("distSub").textContent = "Kein Echo (zu nah < 20 cm oder zu weit)";
-          setBadge("warn", "Kein Echo");
+          el("distSub").textContent = "No echo (too close < 20 cm or out of range)";
+          setBadge("warn", "No Echo");
         }
       } catch (_) {
         setBadge("err", "Offline");
-        el("distSub").textContent = "Keine Verbindung zum ESP8266";
+        el("distSub").textContent = "Cannot connect to ESP8266";
       }
     }
 
     el("useCurMin").addEventListener("click", () => {
       if (currentDist === null) {
-        setCfgMsg("err", "Kein gültiger Messwert vorhanden.");
+        setCfgMsg("err", "No valid reading available.");
         return;
       }
       el("minDist").value = currentDist.toFixed(1);
-      setCfgMsg("ok", `Aktueller Wert (${currentDist.toFixed(1)} cm) eingetragen – noch speichern.`);
+      setCfgMsg("ok", `Current value (${currentDist.toFixed(1)} cm) filled in – click Save to apply.`);
     });
 
     el("useCurMax").addEventListener("click", () => {
       if (currentDist === null) {
-        setCfgMsg("err", "Kein gültiger Messwert vorhanden.");
+        setCfgMsg("err", "No valid reading available.");
         return;
       }
       el("maxDist").value = currentDist.toFixed(1);
-      setCfgMsg("ok", `Aktueller Wert (${currentDist.toFixed(1)} cm) eingetragen – noch speichern.`);
+      setCfgMsg("ok", `Current value (${currentDist.toFixed(1)} cm) filled in – click Save to apply.`);
     });
 
     el("cfgForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      setCfgMsg("", "Speichere…");
+      setCfgMsg("", "Saving…");
       const body = new URLSearchParams({
         min_dist_cm: el("minDist").value,
         max_dist_cm: el("maxDist").value,
@@ -533,16 +533,16 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
         });
         const data = await res.json();
         if (!res.ok || !data.ok) {
-          setCfgMsg("err", data.error || "Speichern fehlgeschlagen.");
+          setCfgMsg("err", data.error || "Failed to save calibration.");
           return;
         }
         el("minDist").value = Number(data.min_dist_cm).toFixed(1);
         el("maxDist").value = Number(data.max_dist_cm).toFixed(1);
         el("capLiters").value = Math.round(Number(data.capacity_liters));
-        setCfgMsg("ok", "Gespeichert!");
+        setCfgMsg("ok", "Saved!");
         poll();
       } catch (_) {
-        setCfgMsg("err", "Verbindungsfehler beim Speichern.");
+        setCfgMsg("err", "Connection error while saving.");
       }
     });
 

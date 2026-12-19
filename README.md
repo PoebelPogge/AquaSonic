@@ -1,135 +1,135 @@
 # AquaSonic – NodeMCU V3 + AJ-SR04M
 
-Minimaler Test-Sketch zum Messen von Distanzen mit einem **NodeMCU V3 (ESP8266)** und einem **AJ-SR04M** Ultraschallsensor (Standard-Modus, Lötplatz `R19` offen). Ausgabe erfolgt per USB direkt im Terminal.
+Cistern water-level monitor built on a **NodeMCU V3 (ESP8266)** and an **AJ-SR04M** waterproof ultrasonic sensor (default trigger/echo mode, `R19` open). Provides USB serial output, a responsive embedded web UI with live calibration, and Home Assistant MQTT Auto-Discovery.
 
-## Verkabelung
+## Wiring
 
-| AJ-SR04M | NodeMCU V3 | Hinweis |
+| AJ-SR04M | NodeMCU V3 | Note |
 | :--- | :--- | :--- |
-| `5V` | `VU` | 5 V direkt vom USB *(alternativ `3V` für Schnelltest ohne Widerstände)* |
-| `GND` | `G` | Gemeinsame Masse |
-| `TRIG` / `RX` | `D5` (GPIO14) | Direkt verbinden |
-| `ECHO` / `TX` | `D6` (GPIO12) | **Bei `VU` (5 V) nur über Spannungsteiler!** |
+| `5V` | `VU` | 5 V directly from USB *(alternatively `3V` for a quick test without resistors)* |
+| `GND` | `G` | Common ground |
+| `TRIG` / `RX` | `D5` (GPIO14) | Connect directly |
+| `ECHO` / `TX` | `D6` (GPIO12) | **Use a voltage divider when powered from `VU` (5 V)!** |
 
-> **Wichtig:** Auf dem NodeMCU V3 liefert **`VU`** (nicht `VIN`!) die 5 V vom USB-Anschluss.
+> **Important:** On the NodeMCU V3 (LoLin), **`VU`** (not `VIN`) outputs 5 V from the USB port.
 
-### Spannungsteiler für `ECHO` (bei 5 V-Versorgung an `VU`)
+### Voltage divider for `ECHO` (when powered from 5 V on `VU`)
 
 ```text
-ECHO (5V) ──[ 10 kΩ ]──┬──> D6 / GPIO12 (~3,3 V)
+ECHO (5V) ──[ 10 kΩ ]──┬──> D6 / GPIO12 (~3.3 V)
                        │
                     [ 20 kΩ ]
                        │
                       GND
 ```
 
-*(Alternativ funktionieren auch `1 kΩ` und `2 kΩ`.)*
+*(Alternatively `1 kΩ` and `2 kΩ` work the same way.)*
 
-## WLAN einrichten (`secrets.h`)
+## Wi-Fi setup (`secrets.h`)
 
-Die WLAN-Zugangsdaten liegen in `include/secrets.h` (wird von `.gitignore` ignoriert, damit sie nicht versehentlich im Git landet). Als Vorlage gibt es `include/secrets.h.example`.
+Credentials live in `include/secrets.h` (git-ignored so they are never committed). Use `include/secrets.h.example` as a template.
 
-1. `include/secrets.h.example` nach `include/secrets.h` kopieren und `WIFI_SSID` sowie `WIFI_PASSWORD` anpassen.
-2. Hinweis: Der ESP8266 unterstützt **nur 2,4-GHz-WLAN** (kein 5 GHz).
+1. Copy `include/secrets.h.example` to `include/secrets.h` and set `WIFI_SSID` and `WIFI_PASSWORD`.
+2. Note: The ESP8266 supports **2.4 GHz Wi-Fi only** (no 5 GHz).
 
-Nach dem Start zeigt das Terminal die zugewiesene IP-Adresse, die Signalstärke (`RSSI`) sowie die URL für das Web-Interface an.
+After boot, the serial monitor prints the assigned IP address, signal strength (`RSSI`), and web UI URL.
 
 ## Home Assistant (MQTT Auto-Discovery)
 
-AquaSonic unterstützt **MQTT Auto-Discovery** und erscheint automatisch als eigenes Gerät (`AquaSonic`) unter **Einstellungen → Geräte & Dienste → MQTT** – ohne YAML in Home Assistant.
+AquaSonic supports **MQTT Auto-Discovery** and automatically appears as a single device (`AquaSonic`) under **Settings → Devices & Services → MQTT** — no YAML required.
 
-1. In `include/secrets.h` die MQTT-Zugangsdaten eintragen (`MQTT_HOST`, `MQTT_PORT`, optional `MQTT_USER` / `MQTT_PASSWORD`). Bleibt `MQTT_HOST` leer oder auf `DEIN_MQTT_BROKER`, bleibt MQTT deaktiviert.
-2. Flashen – der ESP verbindet sich automatisch und legt folgende Entitäten an:
+1. Set your MQTT broker details in `include/secrets.h` (`MQTT_HOST`, `MQTT_PORT`, optional `MQTT_USER` / `MQTT_PASSWORD`). Leaving `MQTT_HOST` empty or set to `YOUR_MQTT_BROKER` disables MQTT.
+2. Flash the firmware — the ESP connects automatically and creates these entities:
 
-| Typ | Name | Beschreibung |
+| Type | Name | Description |
 | :--- | :--- | :--- |
-| Sensor | **Füllstand** | Füllstand in `%` (`state_class: measurement`) |
-| Sensor | **Füllmenge** | Volumen in `L` (`device_class: volume_storage`, aktiv wenn Nutzvolumen > 0) |
-| Number | **Minimaldistanz (100 %)** | Setzt `min_dist_cm` direkt aus HA (gespeichert im EEPROM & synchron mit Web-UI) |
-| Number | **Maximaldistanz (0 %)** | Setzt `max_dist_cm` direkt aus HA (gespeichert im EEPROM & synchron mit Web-UI) |
+| Sensor | **Fill Level** | Fill level in `%` (`state_class: measurement`) |
+| Sensor | **Volume** | Volume in `L` (`device_class: volume_storage`, active when capacity > 0) |
+| Number | **Min Distance (100%)** | Sets `min_dist_cm` from HA (persisted in EEPROM & synced with web UI) |
+| Number | **Max Distance (0%)** | Sets `max_dist_cm` from HA (persisted in EEPROM & synced with web UI) |
 
-### Verwendete MQTT-Topics
+### MQTT topics
 
 - `aquasonic/availability` – `online` / `offline` (LWT, retained)
-- `aquasonic/state` – JSON-Status alle `10 s` sowie sofort nach Konfigurationsänderungen
-- `aquasonic/number/min_dist/state` & `.../set` – Minimaldistanz (100 % voll)
-- `aquasonic/number/max_dist/state` & `.../set` – Maximaldistanz (0 % leer)
+- `aquasonic/state` – JSON state every `10 s` and immediately after config changes
+- `aquasonic/number/min_dist/state` & `.../set` – minimum distance (100% full)
+- `aquasonic/number/max_dist/state` & `.../set` – maximum distance (0% empty)
 
-## Web-Interface & API
+## Web UI & API
 
-Sobald der NodeMCU im WLAN ist, erreichst du die Live-Anzeige im Browser über:
+Once connected to Wi-Fi, open the live dashboard in your browser:
 
-- **`http://aquasonic.local`** *(per mDNS / Bonjour)*
-- oder direkt über die IP-Adresse aus dem Terminal (z. B. `http://192.168.1.42`)
+- **`http://aquasonic.local`** *(via mDNS / Bonjour)*
+- or directly via the IP address printed on serial (e.g., `http://192.168.1.42`)
 
-Das Interface zeigt:
+The UI displays:
 
-- den **Zisternen-Füllstand in %** (inkl. animierter Tank-Grafik),
-- optional die **Liter** (sobald ein Nutzvolumen > 0 eingetragen ist),
-- die gefilterte **Distanz in `cm`/`m`** (5er-Medianfilter gegen Ausreißer),
-- einen **Live-Verlauf** der letzten 40 Füllstandswerte,
-- **Kalibrierung direkt im Browser** (`Minimaldistanz = 100 % voll`, `Maximaldistanz = 0 % leer`, optional `Nutzvolumen in Litern`) – mit *„Aktuell“*-Buttons zum Übernehmen des Live-Werts und dauerhafter Speicherung im Flash (`EEPROM`),
-- WLAN-Signalstärke, Laufzeit und IP-Adresse.
+- **Cistern fill level in `%`** (with an animated tank gauge),
+- optional **volume in liters** (when capacity > 0 is configured),
+- filtered **distance in `cm`/`m`** (5-sample median filter to reject outliers),
+- **live history chart** of the last 40 fill-level readings,
+- **in-browser calibration** (`min_dist_cm` = 100% full, `max_dist_cm` = 0% empty, optional `capacity_liters`) with *Current* buttons and persistent `EEPROM` storage,
+- Wi-Fi signal strength, uptime, IP address, and MQTT status.
 
-Die Aktualisierung erfolgt jede Sekunde ohne externe CDN-Abhängigkeiten.
+Updates run every second with zero external CDN dependencies.
 
-Zusätzlich stehen zwei JSON-Endpoints zur Verfügung:
+Two JSON endpoints are available:
 
-- **`GET /api/distance`** – Messwerte + Füllstand + aktive Kalibrierung:
+- **`GET /api/distance`** – current readings, fill level, and active calibration:
   ```json
-  {"distance_cm":80.5,"raw_distance_cm":80.2,"fill_percent":74.8,"liters":null,"valid":true,"min_dist_cm":30.0,"max_dist_cm":230.0,"capacity_liters":0,"rssi":-58,"uptime_s":123,"ip":"192.168.1.42"}
+  {"distance_cm":80.5,"raw_distance_cm":80.2,"fill_percent":74.8,"liters":null,"valid":true,"min_dist_cm":30.0,"max_dist_cm":230.0,"capacity_liters":0,"mqtt":"connected","rssi":-58,"uptime_s":123,"ip":"192.168.1.42"}
   ```
-- **`GET /api/config`** / **`POST /api/config`** – Kalibrierwerte auslesen bzw. ändern (`min_dist_cm`, `max_dist_cm`, `capacity_liters` als Form-Daten).
+- **`GET /api/config`** / **`POST /api/config`** – read or update calibration values (`min_dist_cm`, `max_dist_cm`, `capacity_liters` as form data).
 
-## Flashen & im Terminal auslesen (PlatformIO)
+## Flashing & serial monitor (PlatformIO)
 
-1. **PlatformIO CLI installieren** (einmalig, z. B. per `brew` oder `pip`):
+1. **Install PlatformIO CLI** (one-time):
    ```bash
    brew install platformio
    ```
-   *(Oder die PlatformIO-Erweiterung in VS Code installieren.)*
+   *(Or install the PlatformIO extension in VS Code.)*
 
-2. **NodeMCU V3 per USB-Datenkabel anschließen**, dann im Projektordner ausführen:
+2. **Connect the NodeMCU V3 via a USB data cable** and run:
    ```bash
    pio run -t upload
    ```
 
-3. **Distanzwerte im Terminal anzeigen:**
+3. **View serial output in the terminal:**
    ```bash
    pio device monitor
    ```
-   *(Beenden mit `Ctrl + C`.)*
+   *(Exit with `Ctrl + C`.)*
 
-Alternativ ohne PlatformIO-Monitor mit macOS-Bordmitteln:
+Alternatively, use macOS built-in `screen`:
 ```bash
 ls /dev/cu.*
 screen /dev/cu.wchusbserialXXXX 115200
 ```
-*(Beenden mit `Ctrl + A`, dann `K`, dann `Y`.)*
+*(Exit with `Ctrl + A`, then `K`, then `Y`.)*
 
-## Tests & Coverage
+## Tests & coverage
 
-Die reine Kernlogik (Füllstand, Liter, Median-Filter, Parsing, Validierung, JSON-Formatierung) liegt ohne Hardware-Abhängigkeiten in `lib/aquasonic_core/` und wird per **Unity** nativ auf dem Rechner getestet:
+Pure core logic (fill level, volume, median filter, float parsing, config validation, JSON formatting) lives in `lib/aquasonic_core/` with zero hardware dependencies and runs natively via **Unity**:
 
 ```bash
 pio test -e native
 ```
 
-### Coverage lokal ausgeben (`gcovr`)
+### Generate coverage locally (`gcovr`)
 
 ```bash
 brew install gcovr
-gcovr --root . --filter 'lib/aquasonic_core/src/' --object-directory .pio/build/native --txt
+gcovr --root . --filter 'lib/aquasonic_core/src/' --object-directory .pio/build/native --txt --print-summary
 ```
 
-Für einen detaillierten HTML-Report:
+For a detailed HTML report:
 
 ```bash
 gcovr --root . --filter 'lib/aquasonic_core/src/' --object-directory .pio/build/native --html-details coverage.html
 ```
 
-## Häufige Stolperfallen
+## Troubleshooting
 
-- **Kein serieller Port gefunden:** Anderes Micro-USB-Kabel testen (reines Ladekabel vs. Datenkabel) oder ggf. den CH340-Treiber installieren.
-- **Ständig „Kein Echo“:** Der AJ-SR04M hat einen Totbereich von ca. **20 cm**. Beim Testen mindestens 25–30 cm Abstand halten.
-- **Widerstand `R19` bestückt:** Ist auf der Sensor-Platine bei `R19` ein Widerstand eingelötet, arbeitet der Sensor nicht im Trigger/Echo-Modus, sondern in einem UART- oder Low-Power-Modus.
+- **No serial port found:** Try a different Micro-USB cable (data cable vs. charge-only) or install the CH340 driver if needed.
+- **Always showing "No echo":** The AJ-SR04M has a blind zone of roughly **20 cm**. Keep at least 25–30 cm distance when testing.
+- **`R19` resistor populated:** If a resistor is soldered onto the `R19` pads of the sensor board, the module operates in a UART or low-power mode instead of trigger/echo mode.

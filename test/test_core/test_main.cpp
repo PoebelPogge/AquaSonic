@@ -38,32 +38,32 @@ void test_validate_config_boundaries() {
   TEST_ASSERT_FALSE(isValidConfigValues(10.0f, INFINITY, 0.0f, &err));
   TEST_ASSERT_FALSE(isValidConfigValues(10.0f, 100.0f, NAN, &err));
 
-  // Distanzgrenzen
+  // Distance boundaries
   TEST_ASSERT_FALSE(isValidConfigValues(-1.0f, 100.0f, 0.0f, &err));
   TEST_ASSERT_FALSE(isValidConfigValues(10.0f, 601.0f, 0.0f, &err));
 
-  // Mindestabstand zwischen min und max
+  // Minimum span between min and max
   TEST_ASSERT_FALSE(isValidConfigValues(100.0f, 100.0f, 0.0f, &err));
   TEST_ASSERT_FALSE(isValidConfigValues(100.0f, 101.0f, 0.0f, &err));
   TEST_ASSERT_FALSE(isValidConfigValues(120.0f, 100.0f, 0.0f, &err));
 
-  // Volumen
+  // Capacity limits
   TEST_ASSERT_FALSE(isValidConfigValues(30.0f, 230.0f, -10.0f, &err));
   TEST_ASSERT_FALSE(isValidConfigValues(30.0f, 230.0f, 1000001.0f, &err));
 }
 
 void test_calculate_fill_percent() {
-  // Normalbereich
+  // Normal operating range
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 100.0f, calculateFillPercent(30.0f, 30.0f, 230.0f));
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, calculateFillPercent(230.0f, 30.0f, 230.0f));
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 75.0f, calculateFillPercent(80.0f, 30.0f, 230.0f));
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 50.0f, calculateFillPercent(130.0f, 30.0f, 230.0f));
 
-  // Clamping bei Ueberlauf / unter leer
+  // Clamping on overflow / below empty
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 100.0f, calculateFillPercent(10.0f, 30.0f, 230.0f));
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, calculateFillPercent(300.0f, 30.0f, 230.0f));
 
-  // Ungueltige Spanne oder NaN
+  // Invalid span or NaN
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, calculateFillPercent(50.0f, 100.0f, 100.0f));
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, calculateFillPercent(50.0f, 200.0f, 100.0f));
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, calculateFillPercent(NAN, 30.0f, 230.0f));
@@ -119,22 +119,22 @@ void test_median_filter_rejects_outliers() {
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 100.0f, f.value());
 
   TEST_ASSERT_TRUE(f.addSample(102.0f));
-  TEST_ASSERT_FLOAT_WITHIN(0.01f, 101.0f, f.value());  // gerade Anzahl -> Mittelwert
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 101.0f, f.value());  // even count -> average
 
-  TEST_ASSERT_TRUE(f.addSample(400.0f));  // Ausreisser!
+  TEST_ASSERT_TRUE(f.addSample(400.0f));  // outlier
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 102.0f, f.value());
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 400.0f, f.lastRaw());
 
   TEST_ASSERT_TRUE(f.addSample(101.0f));
   TEST_ASSERT_TRUE(f.addSample(99.0f));
   TEST_ASSERT_EQUAL_UINT(5, f.count());
-  // Sortiert: 99, 100, 101, 102, 400 -> Median = 101
+  // Sorted: 99, 100, 101, 102, 400 -> median = 101
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 101.0f, f.value());
 
-  // Ringpuffer rollt weiter und schiebt 100 heraus
+  // Ring buffer wraps around and drops 100
   TEST_ASSERT_TRUE(f.addSample(100.5f));
   TEST_ASSERT_EQUAL_UINT(5, f.count());
-  // Sortiert: 99, 100.5, 101, 102, 400 -> Median = 101
+  // Sorted: 99, 100.5, 101, 102, 400 -> median = 101
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 101.0f, f.value());
 }
 
@@ -143,19 +143,19 @@ void test_median_filter_misses_and_reset() {
   f.addSample(80.0f);
   f.addSample(82.0f);
 
-  // 1. und 2. Fehlversuch behalten letzten gueltigen Wert
+  // 1st and 2nd misses keep the last valid value
   TEST_ASSERT_TRUE(f.recordMiss());
   TEST_ASSERT_EQUAL_UINT8(1, f.consecutiveMisses());
   TEST_ASSERT_TRUE(f.recordMiss());
   TEST_ASSERT_EQUAL_UINT8(2, f.consecutiveMisses());
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 81.0f, f.value());
 
-  // 3. Fehlversuch invalidiert und leert den Puffer
+  // 3rd miss invalidates and clears the buffer
   TEST_ASSERT_FALSE(f.recordMiss());
   TEST_ASSERT_FALSE(f.isValid());
   TEST_ASSERT_EQUAL_UINT(0, f.count());
 
-  // NaN zaehlt wie ein Miss
+  // NaN counts as a miss
   f.addSample(50.0f);
   TEST_ASSERT_TRUE(f.addSample(NAN));
   TEST_ASSERT_EQUAL_UINT8(1, f.consecutiveMisses());
@@ -180,7 +180,7 @@ void test_format_config_json() {
       "{\"ok\":true,\"min_dist_cm\":30.0,\"max_dist_cm\":230.0,\"capacity_liters\":5000}",
       buf);
 
-  // Zu kleiner Puffer wird sauber erkannt
+  // Undersized buffer is detected cleanly
   TEST_ASSERT_FALSE(formatConfigJson(buf, 10, cfg, false));
   TEST_ASSERT_FALSE(formatConfigJson(nullptr, sizeof(buf), cfg, false));
 }

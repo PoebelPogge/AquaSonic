@@ -20,7 +20,7 @@ jobs:
         run: |
           VER="$(tr -d '[:space:]' < VERSION)"
           if ! echo "$VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
-            echo "Ungueltige Version in VERSION: '$VER' (erwartet z. B. 0.1.0)" >&2
+            echo "Invalid version in VERSION: '$VER' (expected e.g. 0.1.0)" >&2
             exit 1
           fi
           echo "tag=v$VER" >> "$GITHUB_OUTPUT"
@@ -30,7 +30,7 @@ jobs:
         run: |
           if git rev-parse -q --verify "refs/tags/${{ steps.version.outputs.tag }}" >/dev/null; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "Tag ${{ steps.version.outputs.tag }} existiert bereits – kein neues Release."
+            echo "Tag ${{ steps.version.outputs.tag }} already exists – skipping release."
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
